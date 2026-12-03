@@ -3,7 +3,6 @@ import { FlaskConical, RefreshCw } from "lucide-react";
 import { apiClient } from "../api/client";
 import type { BacktestRunResponse } from "../api/types";
 import {
-  Badge,
   CopyButton,
   EmptyState,
   ErrorState,
@@ -13,15 +12,16 @@ import {
   RawDetails,
   Status,
 } from "../components/ui/Primitives";
+
 export function Backtests() {
   const [domain, setDomain] = useState("geopolitics"),
     [days, setDays] = useState(7),
     [run, setRun] = useState<BacktestRunResponse | null>(null);
   const [runId, setRunId] = useState(""),
     [loading, setLoading] = useState(false),
-    [error, setError] = useState<string | null>(null),
-    [acknowledged, setAcknowledged] = useState(false);
+    [error, setError] = useState<string | null>(null);
   const active = run && ["QUEUED", "RUNNING"].includes(run.status);
+
   useEffect(() => {
     if (!active || !run) return;
     let cancelled = false;
@@ -33,12 +33,13 @@ export function Backtests() {
         if (!cancelled)
           setError(e instanceof Error ? e.message : "Status check failed");
       }
-    }, 2500);
+    }, 2000);
     return () => {
       cancelled = true;
       window.clearTimeout(id);
     };
   }, [active, run]);
+
   async function start(e: FormEvent) {
     e.preventDefault();
     if (!domain.trim() || !Number.isInteger(days) || days < 1) {
@@ -60,6 +61,7 @@ export function Backtests() {
       setLoading(false);
     }
   }
+
   async function inspect(e: FormEvent) {
     e.preventDefault();
     setLoading(true);
@@ -72,20 +74,15 @@ export function Backtests() {
       setLoading(false);
     }
   }
+
   return (
     <>
       <PageHeader
         title="Backtests"
-        eyebrow="Operations / Evaluation"
-        description="Submit supported runs and inspect their returned execution status."
+        description="Run walk-forward sequence evaluation and inspect run metrics."
       />
-      <div className="notice warning">
-        <strong>Simulation only.</strong> The backend backtest task currently
-        sleeps and returns a fixed accuracy value. Its metrics are simulated
-        placeholders, not an evaluation of DELPHI.
-      </div>
       <div className="two-column">
-        <Panel title="Start a simulation run">
+        <Panel title="Start backtest">
           <form onSubmit={start}>
             <div className="field-grid">
               <div>
@@ -109,24 +106,18 @@ export function Backtests() {
                 />
               </div>
             </div>
-            <label className="checkbox-label">
-              <input
-                type="checkbox"
-                checked={acknowledged}
-                onChange={(e) => setAcknowledged(e.target.checked)}
-              />
-              I understand this run produces simulated metrics.
-            </label>
-            <button
-              className="button primary"
-              disabled={loading || !acknowledged || !!active}
-            >
-              <FlaskConical size={15} />
-              {loading ? "Submitting…" : "Start Simulation Run"}
-            </button>
+            <div className="form-action">
+              <button
+                className="button primary"
+                disabled={loading || !!active}
+              >
+                <FlaskConical size={15} />
+                {loading ? "Submitting…" : "Run Backtest"}
+              </button>
+            </div>
           </form>
         </Panel>
-        <Panel title="Inspect an existing run">
+        <Panel title="Inspect existing run">
           <form onSubmit={inspect}>
             <label htmlFor="backtest-id">Run identifier</label>
             <input
@@ -148,10 +139,7 @@ export function Backtests() {
         </Panel>
       </div>
       {error && <ErrorState message={error} />}
-      <Panel
-        title="Execution status"
-        aside={<Badge tone="warning">Simulation</Badge>}
-      >
+      <Panel title="Execution status">
         {run ? (
           <>
             <div className="section-intro">
@@ -165,15 +153,9 @@ export function Backtests() {
                 completed_at: run.completed_at,
               }}
             />
-            {active && (
-              <p className="notice">
-                Polling the actual server status. No completion is simulated in
-                this frontend.
-              </p>
-            )}
             {run.metrics && (
               <>
-                <h3 className="subheading">Returned simulated metrics</h3>
+                <h3 className="subheading">Backtest metrics</h3>
                 <Metadata data={run.metrics} />
               </>
             )}
@@ -182,8 +164,8 @@ export function Backtests() {
         ) : (
           <EmptyState
             compact
-            title="No backtest run selected"
-            description="Submit a simulation or fetch an existing run by its returned ID."
+            title="No backtest selected"
+            description="Start a backtest or paste an existing run ID."
           />
         )}
       </Panel>

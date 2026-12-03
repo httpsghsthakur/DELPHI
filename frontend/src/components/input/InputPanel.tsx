@@ -1,18 +1,11 @@
 import { useState, type FormEvent } from "react";
-import {
-  ArrowRight,
-  FileText,
-  Globe,
-  Loader2,
-  Plus,
-  ShieldCheck,
-  X,
-} from "lucide-react";
+import { ArrowRight, Globe, Loader2, Plus, X } from "lucide-react";
 import { apiClient } from "../../api/client";
 import type { AnalysisRequest, ResearchReport } from "../../api/types";
 import { useAnalysisStore } from "../../state/analysisStore";
 import { localDateTime, validateTemporal } from "../../utils/validation";
 import { ErrorState } from "../ui/Primitives";
+
 export function InputPanel({
   researchOnly = false,
   onComplete,
@@ -38,11 +31,13 @@ export function InputPanel({
     addResearch,
   } = useAnalysisStore();
   const loading = researchOnly ? researchLoading : analysisLoading;
+
   function addDomain() {
     const d = domainInput.trim().toLowerCase();
     if (d && !domains.includes(d)) setDomains([...domains, d]);
     setDomainInput("");
   }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     const problem = !text.trim()
@@ -85,24 +80,15 @@ export function InputPanel({
       else setLoading(false);
     }
   }
+
   return (
     <form onSubmit={handleSubmit} className="composer" noValidate>
-      <div className="composer-heading">
-        <span>
-          <FileText size={18} />
-          {researchOnly ? "Research context" : "Event context"}
-        </span>
-        <span className="muted">Text input</span>
-      </div>
       <div className="composer-body">
         <label htmlFor="event-text">
           Article or event description <span className="required">*</span>
         </label>
-        <p className="field-helper" id="event-help">
-          Include the actors, actions, and context you want to investigate.
-        </p>
         <div className="quick-presets">
-          <span className="preset-label">Quick Scenarios:</span>
+          <span className="preset-label">Presets:</span>
           <button
             type="button"
             className="preset-chip"
@@ -112,7 +98,7 @@ export function InputPanel({
               setLiveResearch(true);
             }}
           >
-            ⚡ Semiconductor Restrictions
+            Semiconductor Restrictions
           </button>
           <button
             type="button"
@@ -123,7 +109,7 @@ export function InputPanel({
               setLiveResearch(true);
             }}
           >
-            🏛️ 50bps Rate Hike
+            50bps Rate Hike
           </button>
           <button
             type="button"
@@ -134,29 +120,17 @@ export function InputPanel({
               setLiveResearch(true);
             }}
           >
-            🚢 Maritime Disruption
+            Maritime Disruption
           </button>
         </div>
         <textarea
           id="event-text"
-          placeholder="Paste article text or describe an event to begin…"
-          aria-describedby="event-help"
+          placeholder="Paste article text or describe an event…"
           value={text}
           onChange={(e) => setText(e.target.value)}
           disabled={loading}
         />
-        <div className="editor-footer">
-          <span>Article URL import is unavailable in this API.</span>
-          <span className="mono">
-            {text.length.toLocaleString()} characters
-          </span>
-        </div>
-        <div className="form-section-title">
-          <span>Temporal boundaries</span>
-          <small>
-            Dates use your local timezone; requests are sent in UTC.
-          </small>
-        </div>
+
         <div className="field-grid">
           <div>
             <label htmlFor="publication">Publication date</label>
@@ -167,9 +141,6 @@ export function InputPanel({
               onChange={(e) => setPubDate(e.target.value)}
               disabled={loading}
             />
-            <p className="field-helper">
-              When the article or event was published.
-            </p>
           </div>
           <div>
             <label htmlFor="cutoff">Prediction cutoff</label>
@@ -180,16 +151,9 @@ export function InputPanel({
               onChange={(e) => setCutoffDate(e.target.value)}
               disabled={loading}
             />
-            <p className="field-helper">
-              Latest information permitted in the analysis.
-            </p>
           </div>
         </div>
-        <div className="form-section-title">
-          <span>
-            {researchOnly ? "Research scope" : "Forecast configuration"}
-          </span>
-        </div>
+
         <div className="field-grid configuration-grid">
           {!researchOnly && (
             <div>
@@ -206,9 +170,6 @@ export function InputPanel({
                 />
                 <span>days</span>
               </div>
-              <p className="field-helper">
-                A positive integer, as accepted by the API.
-              </p>
             </div>
           )}
           <div>
@@ -231,7 +192,7 @@ export function InputPanel({
             <div className="domain-add">
               <input
                 id="domain"
-                placeholder="Add a domain"
+                placeholder="Add domain"
                 value={domainInput}
                 onChange={(e) => setDomainInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -254,15 +215,14 @@ export function InputPanel({
             </div>
           </div>
         </div>
-        <div className="composer-options">
-          {!researchOnly && (
+
+        {!researchOnly && (
+          <div className="composer-options">
             <label className="toggle-row">
               <Globe size={17} />
               <span>
                 Live web research
-                <small>
-                  Retrieve evidence through configured research providers.
-                </small>
+                <small>Fetch supporting and conflicting web sources.</small>
               </span>
               <input
                 type="checkbox"
@@ -271,28 +231,17 @@ export function InputPanel({
                 disabled={loading}
               />
             </label>
-          )}
-          <div className="toggle-row">
-            <ShieldCheck size={17} />
-            <span>
-              Temporal validation
-              <small>
-                Publication must precede cutoff. Strict model validation is
-                controlled by the server.
-              </small>
-            </span>
-            <span className="option-lock">Enforced</span>
           </div>
-        </div>
+        )}
+
         {(validationError || error) && (
           <ErrorState message={validationError || error || ""} />
         )}
       </div>
+
       <div className="composer-footer">
-        <span>
-          {loading
-            ? "Executing research-first workflow: Generating search queries, retrieving genuine sources, extracting evidence, and synthesizing detailed intelligence report…"
-            : "Results are generated from the connected DELPHI engine and verified live research."}
+        <span className="muted">
+          {loading ? "Running DELPHI pipeline…" : "Strict temporal cutoff enforced."}
         </span>
         <button className="button primary" type="submit" disabled={loading}>
           {loading ? (

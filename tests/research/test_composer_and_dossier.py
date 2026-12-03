@@ -115,3 +115,71 @@ def test_live_research_engine_workflow():
     assert len(report.queries_executed) >= 1
     assert report.dossier is not None
     assert report.intelligence_report is not None
+
+
+def test_live_research_parallel_search_and_fetch(monkeypatch):
+    import time
+    from delphi.research.schemas import SearchResult
+    from delphi.research.search.registry import registry
+
+    class SlowFakeProvider:
+        def search(self, query, max_results=5, **kwargs):
+            time.sleep(0.15)
+            return [
+                SearchResult(
+                    result_id=f"r-{query}-{i}",
+                    query=query,
+                    title=f"Report {query} {i}",
+                    url=f"https://example.org/{abs(hash(query))}/{i}",
+                    snippet="Trade policy update with $10 billion allocation.",
+                    source_domain="example.org",
+                    source_name="Example",
+                    published_at="2026-09-01T00:00:00Z",
+                    retrieved_at="2026-09-02T00:00:00Z",
+                    provider="fake",
+                    rank=i + 1,
+                )
+                for i in range(2)
+            ]
+
+    monkeypatch.setattr(registry, "get_default_fallback_chain", lambda: [SlowFakeProvider()])
+    engine = LiveResearchEngine()
+
+    def slow_fetch(url):
+        time.sleep(0.15)
+        return {
+            "url": url,
+            "canonical_url": url,
+            "text": "<html><body><p>Officials announced a bilateral agreement allocating $10 billion to trade corridors and customs modernization across partner nations.</p></body></html>",
+            "content_type": "text/html",
+            "checksum": f"sum-{url}",
+            "status_code": 200,
+        }
+
+    monkeypatch.setattr(engine.http, "fetch", slow_fetch)
+    monkeypatch.setenv("MAX_RESEARCH_QUERIES", "4")
+    monkeypatch.setenv("MAX_RESEARCH_DOCUMENTS", "6")
+
+    t0 = time.perf_counter()
+    report = engine.run_research(
+        {"event_id": "e1", "event_type_code": "CONSULT", "source_text": "Trade negotiations between partners"},
+        cutoff="2026-10-01T00:00:00Z",
+    )
+    elapsed = time.perf_counter() - t0
+
+    assert report.documents_fetched == 6
+    # Serial execution of 4 searches (0.6s) + 6 fetches (0.9s) + sleeps would exceed 1.5s
+    assert elapsed < 1.0
+
+
+def test_content_extractor_quantitative_no_backtracking():
+    import time
+    from delphi.research.fetch.content_extractor import ContentExtractor
+
+    extractor = ContentExtractor()
+    long_unpunctuated = ("word " * 12000) + ". Growth reached 12.5% this quarter."
+    t0 = time.perf_counter()
+    findings = extractor.extract_quantitative_data(long_unpunctuated)
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 0.2
+    assert any("12.5%" in item for item in findings)

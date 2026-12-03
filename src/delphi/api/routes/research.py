@@ -1,8 +1,10 @@
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
+from delphi.api.schemas.errors import TemporalLeakageError
 from delphi.api.schemas.requests import AnalysisRequest
 from delphi.api.dependencies import get_orchestrator
 from delphi.api.services.persistence import get_db, ResearchRunRecord, ResearchDocumentRecord
+from delphi.forecast.schemas import ForecastRequest
 from delphi.research.schemas import ResearchReport
 from datetime import datetime, timezone
 import json
@@ -19,7 +21,22 @@ def run_standalone_research(
     """
     Run the Live Research Engine standalone without the full forecast pipeline.
     """
-    current_event = orchestrator.event_extractor.extract(request)
+    pub_time = datetime.fromisoformat(request.publication_timestamp.replace("Z", "+00:00"))
+    cutoff_time = datetime.fromisoformat(request.prediction_information_cutoff.replace("Z", "+00:00"))
+    if pub_time > cutoff_time:
+        raise TemporalLeakageError("Publication timestamp cannot be after prediction cutoff.")
+
+    forecast_req = ForecastRequest(
+        article_text=request.text,
+        publication_timestamp=request.publication_timestamp,
+        prediction_information_cutoff=request.prediction_information_cutoff,
+        domain=request.domain,
+        requested_forecast_horizon=f"{request.forecast_horizon} days",
+        source_id=request.source_id,
+        article_id=request.article_id,
+        live_research=True,
+    )
+    current_event = orchestrator.event_extractor.extract(forecast_req)
     
     report = orchestrator.research_engine.run_research(
         current_event, 

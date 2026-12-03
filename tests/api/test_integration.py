@@ -175,3 +175,55 @@ def test_cors_wildcard_allowed_in_production(monkeypatch):
         resp = c.get("/health/live", headers={"Origin": "https://delphi-1.onrender.com"})
         assert resp.status_code == 200
         assert resp.headers.get("access-control-allow-origin") == "*"
+
+
+def test_research_endpoint_accepts_analysis_request(client, monkeypatch):
+    from delphi.api.dependencies import get_orchestrator
+    from delphi.research.schemas import ResearchReport
+
+    orch = get_orchestrator()
+    monkeypatch.setattr(
+        orch.research_engine,
+        "run_research",
+        lambda event, cutoff: ResearchReport(
+            run_id="res_test_1",
+            queries_executed=["trade policy"],
+            providers_used=["FakeProvider"],
+            documents_discovered=1,
+            documents_fetched=1,
+            documents_rejected=0,
+            source_clusters=1,
+            supporting_evidence=[],
+            conflicting_evidence=[],
+            source_credibility_avg=0.8,
+            source_diversity=0.5,
+            temporal_validity_status="VERIFIED",
+            limitations=[],
+            status="COMPLETE",
+        ),
+    )
+
+    resp = client.post(
+        "/api/research",
+        json={
+            "text": "The government announced a new trade policy.",
+            "publication_timestamp": "2026-09-28T00:00Z",
+            "prediction_information_cutoff": "2026-09-30T00:00Z",
+            "domain": "geopolitics",
+            "forecast_horizon": 30,
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.json()["run_id"] == "res_test_1"
+
+    bad_resp = client.post(
+        "/api/research",
+        json={
+            "text": "Future leak test.",
+            "publication_timestamp": "2026-10-05T00:00Z",
+            "prediction_information_cutoff": "2026-09-30T00:00Z",
+            "domain": "geopolitics",
+        },
+    )
+    assert bad_resp.status_code == 400
+    assert bad_resp.json()["error_code"] == "TEMPORAL_LEAKAGE"

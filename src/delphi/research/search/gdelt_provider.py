@@ -1,15 +1,29 @@
-import requests
+import threading
 import uuid
+from datetime import datetime, timezone
 from typing import List, Optional
 from urllib.parse import urlparse
-from datetime import datetime, timezone
+import requests
 from .base import SearchProvider
 from ..schemas import SearchResult
 
+
 class GdeltProvider(SearchProvider):
-    def __init__(self, enabled: bool = True):
+    def __init__(self, enabled: bool = True, timeout: float = 5.0):
         self.enabled = enabled
-        
+        self.timeout = timeout
+        self._local = threading.local()
+
+    def _get_session(self) -> requests.Session:
+        session = getattr(self._local, "session", None)
+        if session is None:
+            session = requests.Session()
+            session.headers.update({
+                "User-Agent": "DELPHI_Forecast_Engine/1.0 (https://github.com/delphi-project/delphi; admin@delphi.local)"
+            })
+            self._local.session = session
+        return session
+
     def search(
         self,
         query: str,
@@ -21,27 +35,20 @@ class GdeltProvider(SearchProvider):
     ) -> List[SearchResult]:
         if not self.enabled:
             return []
-            
-        # GDELT DOC API (v2)
+
         params = {
             "query": query,
             "mode": "artlist",
             "maxrecords": max_results,
-            "format": "json"
+            "format": "json",
         }
-        
-        import time
-        from requests.adapters import HTTPAdapter
-        from urllib3.util.retry import Retry
 
-        # Configure session with retries for 429 and timeouts
-        session = requests.Session()
-        session.headers.update({
-            "User-Agent": "DELPHI_Forecast_Engine/1.0 (https://github.com/delphi-project/delphi; admin@delphi.local)"
-        })
-        
         try:
-            response = session.get("https://api.gdeltproject.org/api/v2/doc/doc", params=params, timeout=5)
+            response = self._get_session().get(
+                "https://api.gdeltproject.org/api/v2/doc/doc",
+                params=params,
+                timeout=self.timeout,
+            )
             if response.status_code == 429:
                 return []
             response.raise_for_status()

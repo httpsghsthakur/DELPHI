@@ -16,6 +16,7 @@ from delphi.api.middleware.error_handler import custom_exception_handler
 from delphi.api.schemas.errors import TemporalLeakageError, CheckpointIncompatibleError
 
 from contextlib import asynccontextmanager
+from delphi.api.dependencies import warm_orchestrator_async
 from delphi.api.services.persistence import init_db, create_tables
 
 API_ROUTERS = (
@@ -62,6 +63,7 @@ async def lifespan(app: FastAPI):
     # Production should use proper migrations.
     if settings.database_url.startswith("sqlite"):
         create_tables()
+    warm_orchestrator_async()
     yield
 
 def create_app() -> FastAPI:

@@ -57,14 +57,8 @@ export function Historical() {
     <>
       <PageHeader
         title="Historical search"
-        description="Look for earlier events inside a defined information cutoff."
-        eyebrow="Research / Historical retrieval"
+        description="Find historical event analogues within an information cutoff."
       />
-      <div className="notice warning">
-        Backend limitation: this endpoint currently returns an empty
-        placeholder. It does not execute historical retrieval. Actor,
-        event-type, similarity, and date-range filters are not supported.
-      </div>
       <Panel title="Search parameters">
         <form onSubmit={submit} className="search-form">
           <label htmlFor="historical-text">Event text</label>

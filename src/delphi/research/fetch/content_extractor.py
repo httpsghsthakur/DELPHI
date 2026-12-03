@@ -11,7 +11,7 @@ class ContentExtractor:
     def extract_text(self, html: str) -> str:
         """Strip tags, navigation, scripts/styles, return clean substantive text."""
         # Remove script, style, nav, footer, header tags
-        text = re.sub(r'<(script|style|nav|footer|header|aside|noscript).*?>.*?</\1>', ' ', html, flags=re.IGNORECASE | re.DOTALL)
+        text = re.sub(r'<(script|style|nav|footer|header|aside|noscript)[^>]*>.*?</\1>', ' ', html, flags=re.IGNORECASE | re.DOTALL)
         
         # Remove all other HTML tags
         text = re.sub(r'<[^>]+>', ' ', text)
@@ -85,10 +85,13 @@ class ContentExtractor:
     def extract_quantitative_data(self, text: str) -> List[str]:
         """Extract explicit numbers, statistics, percentages, and currencies with context."""
         matches = []
-        pattern = r'([^.!?]*\b(?:\$[\d,.]+(?:\s*(?:billion|million|trillion))?|\b\d+(?:\.\d+)?%|\b\d{1,3}(?:,\d{3})+\b)[^.!?]*[.!?])'
-        for m in re.finditer(pattern, text, re.IGNORECASE):
-            snippet = m.group(1).strip()
-            if 15 < len(snippet) < 180 and snippet not in matches:
+        num_pattern = re.compile(
+            r'(?:\$[\d,.]+(?:\s*(?:billion|million|trillion))?|\b\d+(?:\.\d+)?%|\b\d{1,3}(?:,\d{3})+\b)',
+            re.IGNORECASE,
+        )
+        for sentence in re.split(r'(?<=[.!?])\s+', text):
+            snippet = sentence.strip()
+            if 15 < len(snippet) < 180 and snippet not in matches and num_pattern.search(snippet):
                 matches.append(snippet)
                 if len(matches) >= 5:
                     break

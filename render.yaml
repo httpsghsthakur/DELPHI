@@ -16,3 +16,9 @@ services:
         value: sqlite:///delphi.db
       - key: DELPHI_CORS_ORIGINS
         value: "*"
+      - key: WEB_CONCURRENCY
+        value: "1"
+      - key: OMP_NUM_THREADS
+        value: "1"
+      - key: MKL_NUM_THREADS
+        value: "1"

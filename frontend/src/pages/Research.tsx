@@ -14,14 +14,8 @@ export function Research() {
     <>
       <PageHeader
         title="Live research"
-        eyebrow="Research / Provider workspace"
-        description="Investigate event context with the configured research engine."
+        description="Search live web and historical sources within a temporal cutoff."
       />
-      <div className="notice">
-        Standalone research depends on the server's event extractor and provider
-        configuration. A server failure is shown as returned; no results are
-        substituted.
-      </div>
       <InputPanel
         researchOnly
         onComplete={(r) => {

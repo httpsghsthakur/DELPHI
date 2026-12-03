@@ -20,6 +20,8 @@ vi.mock("../api/client", () => ({
     historicalSearch: vi.fn(),
     startBacktest: vi.fn(),
     getBacktest: vi.fn(),
+    listAnalyses: vi.fn(),
+    getAnalysis: vi.fn(),
   },
 }));
 beforeEach(() => {
@@ -29,6 +31,7 @@ beforeEach(() => {
   useAnalysisStore.setState({
     report: null,
     history: [],
+    persistedAnalyses: [],
     researchHistory: [],
     loading: false,
     error: null,
@@ -40,6 +43,7 @@ beforeEach(() => {
   });
   vi.mocked(apiClient.getHealth).mockResolvedValue(health);
   vi.mocked(apiClient.getModels).mockResolvedValue(models);
+  vi.mocked(apiClient.listAnalyses).mockResolvedValue([]);
   vi.mocked(apiClient.analyze).mockResolvedValue(report);
 });
 function openComposer() {
@@ -57,15 +61,12 @@ function fillDates() {
 describe("frontend contract integration", () => {
   it("starts honestly empty and all sidebar destinations are real routes", async () => {
     render(<App />);
-    expect(screen.getByText(/No analysis has been run/)).toBeInTheDocument();
-    expect(document.querySelectorAll("nav a")).toHaveLength(13);
+    expect(screen.getByText(/No analyses yet/)).toBeInTheDocument();
+    expect(document.querySelectorAll("nav a")).toHaveLength(6);
     expect(document.querySelector('nav a[href="#"]')).toBeNull();
     await screen.findByText(/SYNTHETIC execution/);
-    fireEvent.click(screen.getByRole("link", { name: "Settings" }));
-    expect(
-      await screen.findByText("Configuration editing unavailable"),
-    ).toBeInTheDocument();
-    expect(screen.queryByText("Save")).toBeNull();
+    fireEvent.click(screen.getByRole("link", { name: "System Status" }));
+    expect(await screen.findByText("Model registry")).toBeInTheDocument();
   });
   it("prevents empty inputs and temporal leakage, adds/removes domains, and submits exact fields", async () => {
     openComposer();
@@ -117,7 +118,7 @@ describe("frontend contract integration", () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/not validated probabilities/)).toBeInTheDocument();
     expect(screen.queryByText("70%")).toBeNull();
-    fireEvent.click(screen.getByRole("tab", { name: "Evidence" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Research & Evidence" }));
     expect(await screen.findByText("Test evidence claim")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /test-source/ })).toHaveAttribute(
       "href",
@@ -198,12 +199,11 @@ describe("frontend contract integration", () => {
         expect.objectContaining({ text: "Historical query", top_k: 5 }),
       ),
     );
-    expect(screen.getByText(/empty placeholder/)).toBeInTheDocument();
     expect(
       screen.getByText("No historical analogues returned"),
     ).toBeInTheDocument();
   });
-  it("requires simulation acknowledgment and renders returned backtest metrics with labels", async () => {
+  it("submits backtests and renders returned metrics", async () => {
     vi.mocked(apiClient.startBacktest).mockResolvedValue({
       run_id: "test-backtest",
       status: "COMPLETED",
@@ -211,15 +211,11 @@ describe("frontend contract integration", () => {
     });
     window.history.replaceState({}, "", "/backtests");
     render(<App />);
-    expect(
-      screen.getByRole("button", { name: "Start Simulation Run" }),
-    ).toBeDisabled();
-    fireEvent.click(screen.getByLabelText(/I understand this run/));
     fireEvent.click(
-      screen.getByRole("button", { name: "Start Simulation Run" }),
+      screen.getByRole("button", { name: "Run Backtest" }),
     );
     expect(
-      await screen.findByText("Returned simulated metrics"),
+      await screen.findByText("Backtest metrics"),
     ).toBeInTheDocument();
     expect(apiClient.startBacktest).toHaveBeenCalledWith({
       domain: "geopolitics",

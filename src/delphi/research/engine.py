@@ -1,8 +1,10 @@
-import os
-import uuid
-import time
-from typing import List, Dict, Any, Optional
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+import hashlib
+import os
+import threading
+import uuid
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 from .schemas import (
@@ -27,12 +29,14 @@ class LiveResearchEngine:
     def __init__(self, cred_net_model=None):
         self.planner = QueryPlanner()
         self.http = HttpClient(
-            timeout=int(os.environ.get("RESEARCH_TIMEOUT", "10")),
+            timeout=int(os.environ.get("RESEARCH_TIMEOUT", "5")),
             max_size_bytes=int(os.environ.get("MAX_DOCUMENT_BYTES", "5242880"))
         )
         self.extractor = ContentExtractor()
         self.composer = GroundedReportComposer()
         self.cred_net_model = cred_net_model
+        self.max_search_workers = int(os.environ.get("RESEARCH_SEARCH_WORKERS", "6"))
+        self.max_fetch_workers = int(os.environ.get("RESEARCH_FETCH_WORKERS", "8"))
         
     def _is_temporally_valid(self, published_at: str, cutoff: str, strict_mode: bool) -> bool:
         """Enforce strict temporal validity."""
@@ -42,6 +46,191 @@ class LiveResearchEngine:
             return published_at <= cutoff
         except Exception:
             return not strict_mode
+
+    def _search_single_query(
+        self,
+        query: str,
+        providers: List[Any],
+        max_results: int,
+        provider_statuses: Dict[str, str],
+        providers_used: List[str],
+        lock: threading.Lock,
+    ) -> List[SearchResult]:
+        """Run fallback provider chain for one query and record provider status."""
+        for provider in providers:
+            p_name = provider.__class__.__name__
+            try:
+                res = provider.search(query, max_results=max_results)
+                if res:
+                    with lock:
+                        if p_name not in providers_used:
+                            providers_used.append(p_name)
+                        provider_statuses[p_name] = "OK"
+                    return res
+                with lock:
+                    if p_name not in provider_statuses:
+                        provider_statuses[p_name] = "NO_RESULTS"
+            except Exception as e:
+                with lock:
+                    provider_statuses[p_name] = f"ERROR: {str(e)[:40]}"
+        return []
+
+    def _run_search_queries(
+        self,
+        queries: List[str],
+        providers: List[Any],
+        max_results: int,
+        provider_statuses: Dict[str, str],
+        providers_used: List[str],
+    ) -> List[SearchResult]:
+        """Execute search queries concurrently while preserving query order."""
+        if not queries:
+            return []
+        lock = threading.Lock()
+        workers = min(max(len(queries), 1), self.max_search_workers)
+        if workers <= 1:
+            results: List[SearchResult] = []
+            for q in queries:
+                results.extend(
+                    self._search_single_query(q, providers, max_results, provider_statuses, providers_used, lock)
+                )
+            return results
+
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            futures = [
+                executor.submit(
+                    self._search_single_query,
+                    q,
+                    providers,
+                    max_results,
+                    provider_statuses,
+                    providers_used,
+                    lock,
+                )
+                for q in queries
+            ]
+            aggregated: List[SearchResult] = []
+            for fut in futures:
+                aggregated.extend(fut.result())
+        return aggregated
+
+    def _fetch_single_document(self, sr: SearchResult, now_str: str) -> Optional[ResearchDocument]:
+        """Fetch and extract a single search result into a ResearchDocument."""
+        if sr.url.startswith("local://"):
+            clean_text = (sr.snippet or "").strip()
+            if len(clean_text) < 40:
+                return None
+            return ResearchDocument(
+                document_id=str(uuid.uuid4()),
+                url=sr.url,
+                canonical_url=sr.url,
+                title=sr.title,
+                source=sr.source_name,
+                source_domain=sr.source_domain,
+                published_at=sr.published_at,
+                retrieved_at=now_str,
+                text=clean_text,
+                language="en",
+                content_type="text/plain",
+                word_count=len(clean_text.split()),
+                checksum=hashlib.sha256(clean_text.encode("utf-8")).hexdigest(),
+            )
+
+        resp = self.http.fetch(sr.url)
+        if not resp:
+            return None
+
+        clean_text = self.extractor.extract_text(resp["text"])
+        if len(clean_text) < 120:
+            return None
+
+        return ResearchDocument(
+            document_id=str(uuid.uuid4()),
+            url=sr.url,
+            canonical_url=resp.get("canonical_url", sr.url),
+            title=sr.title,
+            source=sr.source_name,
+            source_domain=sr.source_domain,
+            published_at=sr.published_at,
+            retrieved_at=now_str,
+            text=clean_text,
+            language="en",
+            content_type=resp.get("content_type", "text/html"),
+            word_count=len(clean_text.split()),
+            checksum=resp.get("checksum", ""),
+        )
+
+    def _fetch_and_extract_documents(
+        self,
+        candidates: List[SearchResult],
+        cutoff: str,
+        strict_mode: bool,
+        remaining_slots: int,
+        now_str: str,
+        seen_normalized_urls: set,
+    ) -> Tuple[List[ResearchDocument], int]:
+        """Filter candidates by temporal validity, fetch concurrently, and preserve rank order."""
+        valid_candidates: List[SearchResult] = []
+        rejected_count = 0
+        for sr in candidates:
+            norm_url = Deduplicator.normalize_url(sr.url)
+            if norm_url in seen_normalized_urls:
+                continue
+            seen_normalized_urls.add(norm_url)
+            if not self._is_temporally_valid(sr.published_at, cutoff, strict_mode):
+                rejected_count += 1
+                continue
+            valid_candidates.append(sr)
+
+        if not valid_candidates or remaining_slots <= 0:
+            return [], rejected_count
+
+        docs: List[ResearchDocument] = []
+        batch_size = min(len(valid_candidates), max(remaining_slots * 2, remaining_slots + 2))
+        cursor = 0
+
+        while cursor < len(valid_candidates) and len(docs) < remaining_slots:
+            batch = valid_candidates[cursor : cursor + batch_size]
+            cursor += len(batch)
+            workers = min(len(batch), self.max_fetch_workers)
+
+            if workers <= 1:
+                fetched_batch = [self._fetch_single_document(sr, now_str) for sr in batch]
+            else:
+                with ThreadPoolExecutor(max_workers=workers) as executor:
+                    fetched_batch = list(
+                        executor.map(lambda item: self._fetch_single_document(item, now_str), batch)
+                    )
+
+            for doc in fetched_batch:
+                if doc is None:
+                    rejected_count += 1
+                elif len(docs) < remaining_slots:
+                    docs.append(doc)
+
+        return docs, rejected_count
+
+    def _extract_signals_from_docs(
+        self,
+        docs: List[ResearchDocument],
+        all_extracted_claims_raw: List[Dict[str, Any]],
+        all_quantitative_data: List[str],
+        all_uncertainties: List[str],
+        include_quant: bool = True,
+    ) -> None:
+        """Extract claims, quantitative findings, and uncertainties from fetched documents."""
+        for doc in docs:
+            claims_in_doc = self.extractor.extract_claims(doc.text)
+            for c in claims_in_doc:
+                c["document_id"] = doc.document_id
+                c["source_url"] = doc.url
+                c["source_domain"] = doc.source_domain
+                c["source_name"] = doc.source
+                c["published_at"] = doc.published_at
+                all_extracted_claims_raw.append(c)
+            if include_quant:
+                all_quantitative_data.extend(self.extractor.extract_quantitative_data(doc.text))
+                all_uncertainties.extend(self.extractor.extract_unresolved_questions(doc.text))
 
     def run_research(
         self,
@@ -67,88 +256,27 @@ class LiveResearchEngine:
         if not providers:
             return self._build_empty_report(run_id, "FAILED - No Search Providers Configured")
             
-        all_search_results: List[SearchResult] = []
-        
-        # 2. Search Execution (Pass 1)
-        for q in initial_queries:
-            query_success = False
-            for provider in providers:
-                p_name = provider.__class__.__name__
-                try:
-                    res = provider.search(q, max_results=max_results)
-                    if res:
-                        all_search_results.extend(res)
-                        if p_name not in providers_used:
-                            providers_used.append(p_name)
-                        provider_statuses[p_name] = "OK"
-                        query_success = True
-                        break
-                    else:
-                        if p_name not in provider_statuses:
-                            provider_statuses[p_name] = "NO_RESULTS"
-                except Exception as e:
-                    provider_statuses[p_name] = f"ERROR: {str(e)[:40]}"
-            time.sleep(0.3)
+        # 2. Parallel Search Execution (Pass 1)
+        all_search_results = self._run_search_queries(
+            initial_queries, providers, max_results, provider_statuses, providers_used
+        )
                     
         # 3. Deduplicate Initial Search Results
         unique_results = Deduplicator.deduplicate_results(all_search_results)
         
-        # 4. Fetch Documents & Extract Content
-        fetched_docs: List[ResearchDocument] = []
-        rejected_count = 0
+        # 4. Concurrent Fetch Documents & Extract Content
         now_str = datetime.now(timezone.utc).isoformat()
+        seen_normalized_urls: set = set()
+        fetched_docs, rejected_count = self._fetch_and_extract_documents(
+            unique_results, cutoff, strict_mode, max_docs, now_str, seen_normalized_urls
+        )
         
         all_extracted_claims_raw: List[Dict[str, Any]] = []
         all_quantitative_data: List[str] = []
         all_uncertainties: List[str] = []
-        
-        for sr in unique_results:
-            if len(fetched_docs) >= max_docs:
-                break
-                
-            if not self._is_temporally_valid(sr.published_at, cutoff, strict_mode):
-                rejected_count += 1
-                continue
-                
-            resp = self.http.fetch(sr.url)
-            if not resp:
-                rejected_count += 1
-                continue
-                
-            clean_text = self.extractor.extract_text(resp["text"])
-            if len(clean_text) < 120:
-                rejected_count += 1
-                continue
-                
-            doc = ResearchDocument(
-                document_id=str(uuid.uuid4()),
-                url=sr.url,
-                canonical_url=resp.get("canonical_url", sr.url),
-                title=sr.title,
-                source=sr.source_name,
-                source_domain=sr.source_domain,
-                published_at=sr.published_at,
-                retrieved_at=now_str,
-                text=clean_text,
-                language="en",
-                content_type=resp.get("content_type", "text/html"),
-                word_count=len(clean_text.split()),
-                checksum=resp.get("checksum", "")
-            )
-            fetched_docs.append(doc)
-            
-            # Extract structured claims, metrics, and uncertainties
-            claims_in_doc = self.extractor.extract_claims(clean_text)
-            for c in claims_in_doc:
-                c["document_id"] = doc.document_id
-                c["source_url"] = doc.url
-                c["source_domain"] = doc.source_domain
-                c["source_name"] = doc.source
-                c["published_at"] = doc.published_at
-                all_extracted_claims_raw.append(c)
-                
-            all_quantitative_data.extend(self.extractor.extract_quantitative_data(clean_text))
-            all_uncertainties.extend(self.extractor.extract_unresolved_questions(clean_text))
+        self._extract_signals_from_docs(
+            fetched_docs, all_extracted_claims_raw, all_quantitative_data, all_uncertainties
+        )
             
         # 5. Iterative Refinement Search (Pass 2 if in deep mode and space permits)
         if research_depth == "deep" and len(fetched_docs) < max_docs:
@@ -157,49 +285,28 @@ class LiveResearchEngine:
             )
             if followup_queries:
                 all_executed_queries.extend(followup_queries)
-                for fq in followup_queries:
-                    for provider in providers:
-                        try:
-                            f_res = provider.search(fq, max_results=3)
-                            if f_res:
-                                for sr in f_res:
-                                    if len(fetched_docs) >= max_docs:
-                                        break
-                                    if not self._is_temporally_valid(sr.published_at, cutoff, strict_mode):
-                                        continue
-                                    resp = self.http.fetch(sr.url)
-                                    if not resp:
-                                        continue
-                                    clean_text = self.extractor.extract_text(resp["text"])
-                                    if len(clean_text) < 120:
-                                        continue
-                                    doc = ResearchDocument(
-                                        document_id=str(uuid.uuid4()),
-                                        url=sr.url,
-                                        canonical_url=resp.get("canonical_url", sr.url),
-                                        title=sr.title,
-                                        source=sr.source_name,
-                                        source_domain=sr.source_domain,
-                                        published_at=sr.published_at,
-                                        retrieved_at=now_str,
-                                        text=clean_text,
-                                        language="en",
-                                        content_type=resp.get("content_type", "text/html"),
-                                        word_count=len(clean_text.split()),
-                                        checksum=resp.get("checksum", "")
-                                    )
-                                    fetched_docs.append(doc)
-                                    claims_in_doc = self.extractor.extract_claims(clean_text)
-                                    for c in claims_in_doc:
-                                        c["document_id"] = doc.document_id
-                                        c["source_url"] = doc.url
-                                        c["source_domain"] = doc.source_domain
-                                        c["source_name"] = doc.source
-                                        c["published_at"] = doc.published_at
-                                        all_extracted_claims_raw.append(c)
-                                break
-                        except Exception:
-                            pass
+                pass2_results = self._run_search_queries(
+                    followup_queries, providers, 3, provider_statuses, providers_used
+                )
+                all_search_results.extend(pass2_results)
+                pass2_docs, pass2_rejected = self._fetch_and_extract_documents(
+                    pass2_results,
+                    cutoff,
+                    strict_mode,
+                    max_docs - len(fetched_docs),
+                    now_str,
+                    seen_normalized_urls,
+                )
+                rejected_count += pass2_rejected
+                if pass2_docs:
+                    fetched_docs.extend(pass2_docs)
+                    self._extract_signals_from_docs(
+                        pass2_docs,
+                        all_extracted_claims_raw,
+                        all_quantitative_data,
+                        all_uncertainties,
+                        include_quant=False,
+                    )
 
         # 6. Deduplicate Documents
         unique_docs = Deduplicator.deduplicate_documents(fetched_docs)

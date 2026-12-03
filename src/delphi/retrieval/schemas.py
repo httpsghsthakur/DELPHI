@@ -25,7 +25,7 @@ class HistoricalEventDocument(BaseModel):
     location_ids: List[str] = Field(default_factory=list)
     domain: str = ""
     text: str = ""
-    event_embedding: List[float]
+    event_embedding: List[float] = Field(default_factory=list)
     outcome_event_ids: List[str] = Field(default_factory=list)
     source_id: str = ""
     embedding_version: str = ""

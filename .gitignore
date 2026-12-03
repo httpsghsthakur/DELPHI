@@ -16,10 +16,16 @@ models/checkpoints/*
 large_datasets/
 *.pt
 *.pth
+!models/eventembed/model.pt
+!models/eventnet/model.pt
+!models/crednet/model.pt
+!models/causalseq/model.pt
 indexes/historical_events/*
 !indexes/historical_events/.gitkeep
 node_modules/
 dist/
+!frontend/dist/
+!frontend/dist/**
 build/
 *.egg-info/
 delphi.egg-info/

@@ -41,7 +41,17 @@ def test_index_integrity():
         # Mismatch vector dimensions should fail at search time or build time
         with pytest.raises(ValueError):
             idx.search([0.1] * 128)
+
+        # Loading without embeddings should still allow search and preserve metadata
+        idx_compact = FaissHistoricalIndex(dimension=dim)
+        idx_compact.load(tmpdir, include_embeddings=False)
+        assert idx_compact.index.ntotal == 2
+        assert len(idx_compact.metadata) == 2
+        results = idx_compact.search([0.1] * dim, top_k=2)
+        assert len(results) == 2
+        assert results[0][1].event_embedding == []
             
         del idx
+        del idx_compact
         import gc
         gc.collect()

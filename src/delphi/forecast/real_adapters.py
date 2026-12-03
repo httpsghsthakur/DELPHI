@@ -153,7 +153,7 @@ class RealHistoricalMatcher:
             raise ArtifactMissingError(f"FAISS index not found: {faiss_file}")
         
         self.index = FaissHistoricalIndex(dimension=256)
-        self.index.load(str(index_path))
+        self.index.load(str(index_path), include_embeddings=False)
         self.version = "v2.0"
     
     def retrieve(self, event: dict, cutoff: str, top_k: int = 5):

@@ -72,14 +72,19 @@ class FaissHistoricalIndex:
         with open(os.path.join(path, "manifest.json"), "w") as f:
             json.dump(manifest, f, indent=2)
 
-    def load(self, path: str):
+    def load(self, path: str, include_embeddings: bool = True):
         self.index = faiss.read_index(os.path.join(path, "index.faiss"))
         if self.index.d != self.dimension:
             raise ValueError(f"Loaded index has dimension {self.index.d}, expected {self.dimension}")
             
         meta_path = os.path.join(path, "metadata.parquet")
         if os.path.exists(meta_path):
-            df = pd.read_parquet(meta_path)
+            columns = None
+            if not include_embeddings:
+                import pyarrow.parquet as pq
+                schema_names = pq.read_schema(meta_path).names
+                columns = [col for col in schema_names if col != "event_embedding"]
+            df = pd.read_parquet(meta_path, columns=columns)
             
             # Deserialize JSON strings back to lists and dicts
             for col in df.columns:

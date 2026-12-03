@@ -135,3 +135,43 @@ def test_real_model_loading_injection(client):
     response = client.get("/models")
     assert response.status_code == 200
     assert "tokenizer_version" in response.json()
+
+
+def test_api_prefix_aliases(client):
+    health_resp = client.get("/api/health/ready")
+    assert health_resp.status_code == 200
+    assert health_resp.json()["status"] == "ok"
+
+    models_resp = client.get("/api/models")
+    assert models_resp.status_code == 200
+    assert "tokenizer_version" in models_resp.json()
+
+
+def test_frontend_spa_and_static_serving(client):
+    root_resp = client.get("/")
+    assert root_resp.status_code == 200
+    assert "text/html" in root_resp.headers["content-type"]
+    assert "DELPHI" in root_resp.text
+
+    # Browser HTML navigation to an overlapping path returns SPA index.html
+    spa_nav = client.get("/models", headers={"Accept": "text/html,application/xhtml+xml"})
+    assert spa_nav.status_code == 200
+    assert "text/html" in spa_nav.headers["content-type"]
+
+    # JSON/API requests to the same path still return JSON
+    api_resp = client.get("/models", headers={"Accept": "application/json"})
+    assert api_resp.status_code == 200
+    assert "tokenizer_version" in api_resp.json()
+
+
+def test_cors_wildcard_allowed_in_production(monkeypatch):
+    from delphi.api.config import settings
+    from delphi.api.app import create_app
+
+    monkeypatch.setattr(settings, "cors_origins", "*")
+    monkeypatch.setattr(settings, "debug", False)
+    test_app = create_app()
+    with TestClient(test_app) as c:
+        resp = c.get("/health/live", headers={"Origin": "https://delphi-1.onrender.com"})
+        assert resp.status_code == 200
+        assert resp.headers.get("access-control-allow-origin") == "*"

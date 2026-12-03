@@ -2,16 +2,17 @@ services:
   - type: web
     name: delphi-backend
     runtime: python
-    buildCommand: pip install --upgrade pip && pip install -r requirements.txt && pip install -e .
+    buildCommand: pip install --upgrade pip && pip install torch --index-url https://download.pytorch.org/whl/cpu && pip install -r requirements.txt && pip install -e . && if command -v npm >/dev/null 2>&1; then (cd frontend && npm ci && npm run build); fi
     startCommand: uvicorn delphi.api.app:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health/ready
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.8
       - key: DELPHI_EXECUTION_MODE
         value: REAL
-      - key: STRICT_TEMPORAL_MODE
+      - key: DELPHI_STRICT_TEMPORAL_MODE
         value: "true"
-      - key: DATABASE_URL
+      - key: DELPHI_DB_URL
         value: sqlite:///delphi.db
-      - key: CORS_ORIGINS
+      - key: DELPHI_CORS_ORIGINS
         value: "*"
